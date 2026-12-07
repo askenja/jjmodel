@@ -109,7 +109,7 @@ def _fast_imf_weights(imf, mass_edges):
     return weights * interval_weight
 
 
-def apply_IMF(imf,iso_masses,mass):   
+def apply_IMF(imf,iso_masses,mass,*,min_initial_mass=None):
     r"""
     Applies IMF to the isochrone mass column.
     
@@ -118,6 +118,7 @@ def apply_IMF(imf,iso_masses,mass):
     :type imf: *function(mass1,mass2)* 
     :param iso_masses: Mass column from the isochrone table. 
     :type iso_masses: array-like
+    :param min_initial_mass: Optional lower integration limit for every initial-mass bin.
     :param mass: Total mass that was converted into stars of the chosen 
         metallicity and age (this isochrone), :math:`\mathrm{M}_\odot`.
     :type mass: scalar  
@@ -128,10 +129,14 @@ def apply_IMF(imf,iso_masses,mass):
     """ 
     
     lenm = len(iso_masses)
+    if lenm == 0:
+        return np.empty(0)
     m_centers = np.zeros((lenm+1))
     m_centers[0], m_centers[-1] = iso_masses[0], iso_masses[-1]
     m_centers[1:-1] = [np.mean([iso_masses[i],iso_masses[i+1]]) for i in np.arange(lenm-1)]
     
+    if min_initial_mass is not None:
+        m_centers = np.maximum(m_centers, min_initial_mass)
     fast_weights = _fast_imf_weights(imf, m_centers)
     if fast_weights is not None:
         return fast_weights * mass
@@ -152,12 +157,17 @@ def _imf_to_feh_age_pop_(
         M_column,
         imf,
         f_da=0.8,
+        disjoint_mass_ranges=False,
         **kwargs
         ):
 
     res_parts = []
 
-    for mode_key in mode.keys():
+    # For a joint grid, record the last ordinary-star birth mass at each age
+    # before integrating the two atmosphere branches of the WD grid.
+    mass_limits = {}
+    mode_keys = sorted(mode, key=lambda key: key != 'main') if disjoint_mass_ranges else mode
+    for mode_key in mode_keys:
 
         f1 = h5py.File(filenames[mode_key],"r")   
 
@@ -183,6 +193,8 @@ def _imf_to_feh_age_pop_(
                     iso_age['phase'] = np.ones(n_pops, dtype=int) # MS to AGB are 1
 
                 if 'wd' in mode.keys():
+                    if disjoint_mass_ranges:
+                        mass_limits[age_name] = np.max(iso_age['Mini'])
                     iso_age['t_cool'] = np.full(n_pops, np.nan)
 
             elif mode_key == 'wd':
@@ -194,8 +206,9 @@ def _imf_to_feh_age_pop_(
                                     f1, age_name, phot,model='DB',**kwargs)
 
                 # Add number density column (apply IMF)
-                iso_age_da['N'] = apply_IMF(imf,iso_age_da['Mini'],mass*f_da)
-                iso_age_db['N'] = apply_IMF(imf,iso_age_db['Mini'],mass*(1-f_da))
+                floor = mass_limits.get(age_name)
+                iso_age_da['N'] = apply_IMF(imf, iso_age_da['Mini'], mass*f_da, min_initial_mass=floor)
+                iso_age_db['N'] = apply_IMF(imf, iso_age_db['Mini'], mass*(1-f_da), min_initial_mass=floor)
 
                 # Add phase 
                 iso_age_da['phase'] = np.full(len(iso_age_da['N']),10)
@@ -312,6 +325,12 @@ class StellarAssemblies:
         
     def create_pops(self,R,amrd,amrt,sfrd,sfrt,sigmash,imf,**kwargs):
 
+        """Build IMF-weighted stellar assemblies for each Galactic component.
+
+        For a joint ordinary-star and WD grid, disjoint_mass_ranges=True
+        reserves the ordinary-star initial-mass range at each age and
+        metallicity and integrates WD bins only above its upper edge.
+        """
         # Check if brown dwarfs are modelled 
         # ---------------------------------------------------------------
         pop_tabs = {}

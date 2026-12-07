@@ -4479,7 +4479,7 @@ class Plotting():
         :param mode_geom: Modeled geometry. Can be ``'local_sphere'``, ``'local_cylinder'``, or ``'rphiz_box'``. 
         :type mode_geom: str
         :param bands: List of names of photometric columns. 
-            Three column names must be given, e.g. ``['B','V','V']`` for (*B-V*) versus :math:`M_\mathrm{V}`. 
+            Three column names must be given, e.g. ``['V','B','V']`` for (*B-V*) versus :math:`M_\mathrm{V}`.
         :type bands: list[str]
         :param mag_range: Minimal and maximal magnitude along the x- and y-axis of the Hess 
             diagram, [[*x_min,x_max*],[*y_min,y_max*]]. 
@@ -4500,6 +4500,9 @@ class Plotting():
         :type R_minmax: array-like
         :param dphi: Optional. Minimal and maximal Galactic angle :math:`\\phi` if **mode_geom** is 'rphiz_box', deg.
         :type dphi: array-like
+        :param binary_type: Optional pair tag from jjmodel.binaries.BINARY_TYPES.
+        :param binary_fraction: Fraction of coeval systems assigned an unresolved companion, as in
+            :func:`jjmodel.analysis.hess_simple`. Defaults to zero.
         :param smooth: Optional. Width of the smoothing window in x and y, mag. 
         :type smooth: array-like
         :param zlim: Optional. Range of heights [*zmim,zmax*] to be considered, pc.
@@ -4520,9 +4523,9 @@ class Plotting():
         
         this_function = inspect.stack()[0][3]
         inpcheck_kwargs(kwargs,['save','save_format','close','cbar','mode_iso',
-                                'zlim','mode_pop','r_minmax','R_minmax','smooth','dphi'],this_function)
+                                'zlim','mode_pop','r_minmax','R_minmax','smooth','dphi','binary_fraction','binary_type'],this_function)
         kwargs_calc = reduce_kwargs(kwargs,['zlim','save','mode_pop','r_minmax','R_minmax','smooth',
-                                            'dphi','mode_iso'])
+                                            'dphi','mode_iso','binary_fraction','binary_type'])
         ln, mode_comp = inpcheck_mode_comp(mode_comp,['d','t','sh','dt','tot'],
                                            'Hess diagram',this_function)
         inpcheck_kwargs_compatibility(kwargs,this_function,plt_only=True)
@@ -4535,12 +4538,17 @@ class Plotting():
         log10_hess = np.log10(hess)
         xmin, xmax = mag_range[0]
         ymin, ymax = mag_range[1]
-        hmin, hmax = 0,np.nanmax(log10_hess)
+        finite = log10_hess[np.isfinite(log10_hess)]
+        hmin, hmax = 0, max(1, finite.max()) if finite.size else 1
+        if kwargs.get('binary_type') and finite.size:
+            hmin, hmax = finite.min(), max(finite.max(), finite.min() + 1e-6)
                         
         f, ax = plt.subplots(figsize=(10,8))        
         im = ax.imshow(log10_hess,interpolation='none',extent=[xmin,xmax,ymax,ymin],
                        cmap=colorbar,vmin=hmin,vmax=hmax)
         ax.set_aspect((xmax-xmin)/(ymax-ymin))
+        if kwargs.get('binary_type'):
+            ax.set_title(kwargs['binary_type'])
         
         b = [] 
         for i in range(len(bands)):

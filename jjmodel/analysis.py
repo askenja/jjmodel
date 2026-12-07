@@ -23,6 +23,7 @@ from .constants import KM, tp, tr
 from .funcs import hgr, RotCurve, RadialPotential, AMR
 from .tools import rebin_histogram, reduce_table, _rotation_matrix_, gauss_weights, convolve2d_gauss
 from .geometry import Volume
+from .binaries import cmd_sources
 
 
 # =============================================================================
@@ -4937,7 +4938,7 @@ def hess_simple(mode_comp,mode_geom,bands,mag_range,mag_step,p,a,**kwargs):
     :param mode_geom: Modeled geometry. Can be ``'local_sphere'``, ``'local_cylinder'``, or ``'rphiz_box'``. 
     :type mode_geom: str
     :param bands: List of names of photometric columns. 
-        Three column names must be given, e.g. ``['B','V','V']`` for (*B-V*) versus :math:`M_\mathrm{V}`. 
+        Three column names must be given, e.g. ``['V','B','V']`` for (*B-V*) versus :math:`M_\mathrm{V}`.
     :type bands: list[str]
     :param mag_range: Minimal and maximal magnitude along the x- and y-axis of the Hess 
         diagram, [[*x_min,x_max*],[*y_min,y_max*]]. 
@@ -4966,6 +4967,12 @@ def hess_simple(mode_comp,mode_geom,bands,mag_range,mag_step,p,a,**kwargs):
     :type R_minmax: array-like
     :param dphi: Optional. Minimal and maximal Galactic angle :math:`\\phi` if **mode_geom** is 'rphiz_box', deg.
     :type dphi: array-like
+    :param binary_type: Optional pair tag from jjmodel.binaries.BINARY_TYPES.
+        Omit for all systems. MS, RG and Other use Padova main-star phases.
+    :param binary_fraction: Fraction of coeval systems that are fully unresolved detached pairs.
+        The default is zero. Use complete SSP tables for an intrinsic population.
+        Components are paired independently within each age and FeH group.
+        Individually recalibrated rows with age different from age_ref stay single.
     :param smooth: Optional. Width of the smoothing window in x and y, mag. 
     :type smooth: array-like
     :param zlim: Optional. Range of heights [*zmim,zmax*] to be considered, pc.
@@ -4977,17 +4984,11 @@ def hess_simple(mode_comp,mode_geom,bands,mag_range,mag_step,p,a,**kwargs):
         
     this_function = inspect.stack()[0][3]
     inpcheck_kwargs(kwargs,['zlim','save','mode_pop','r_minmax','R_minmax','dphi',
-                            'smooth','mode_iso'],this_function)
+                            'smooth','mode_iso','binary_fraction','binary_type'],this_function)
     inpcheck_kwargs_compatibility(kwargs,this_function)
     zlim = [0,p.zmax]
     if 'zlim' in kwargs:
         zlim = kwargs['zlim']
-    mode_iso = 'Padova'
-    mode_label = mode_iso
-    if 'mode_iso' in kwargs:
-        mode_iso = kwargs['mode_iso']
-        mode_label = '-'.join(mode_iso.values())
-
     V = Volume(p,a)
     if mode_geom=='local_sphere':
         if p.run_mode==0:
@@ -5008,80 +5009,33 @@ def hess_simple(mode_comp,mode_geom,bands,mag_range,mag_step,p,a,**kwargs):
         volume, indrs, vln = V.rphiz_box(kwargs['R_minmax'][0],kwargs['R_minmax'][1],kwargs['dphi'],
                                     zlim[0],zlim[1])
     
-    if p.run_mode==0:
-        
-        if mode_comp=='d' or mode_comp=='dt' or mode_comp=='tot':
-            if 'mode_pop' not in kwargs:
-                tabd = tab_reader('ssp',p,a.T,mode='d',tab=True,R=p.Rsun,mode_iso=mode_iso)
-            else:
-                tabd = tab_reader(kwargs['mode_pop'],p,a.T,mode='d',tab=True,R=p.Rsun,mode_iso=mode_iso)
-                #tabd = np.vstack(tabd)
-            #tabd = Table.read(os.path.join(a.T['poptab'],
-            #                  ''.join(('SSP_R',str(p.Rsun),'_d_',mode_label,'.csv'))))
-        if mode_comp=='t' or mode_comp=='dt' or mode_comp=='tot':
-            if 'mode_pop' not in kwargs:
-                tabt = tab_reader('ssp',p,a.T,mode='t',tab=True,R=p.Rsun,mode_iso=mode_iso)
-            else:
-                tabt = tab_reader(kwargs['mode_pop'],p,a.T,mode='t',tab=True,R=p.Rsun,mode_iso=mode_iso)
-                #tabt = np.vstack(tabt)
-            #tabt = Table.read(os.path.join(a.T['poptab'],
-            #                 ''.join(('SSP_R',str(p.Rsun),'_t_',mode_label,'.csv'))))
-        if mode_comp=='sh' or mode_comp=='tot':
-            if 'mode_pop' not in kwargs:
-                tabsh = tab_reader('ssp',p,a.T,mode='sh',tab=True,R=p.Rsun,mode_iso=mode_iso)
-            else:
-                tabsh = tab_reader(kwargs['mode_pop'],p,a.T,mode='sh',tab=True,R=p.Rsun,mode_iso=mode_iso)
-                #tabsh = np.vstack(tabsh)
-            #tabsh = Table.read(os.path.join(a.T['poptab'],
-            #                  ''.join(('SSP_R',str(p.Rsun),'_sh_',mode_label,'.csv'))))
+    if p.run_mode == 0:
+        regions = [(p.Rsun, volume)]
     else:
-        print(f'Volume spanning though these R-bins:{a.R[indrs]}')
-        if mode_comp=='d' or mode_comp=='dt' or mode_comp=='tot':
-            tabd = [Table.read(os.path.join(a.T['poptab'],
-                   ''.join(('SSP_R',str(i),'_d_',mode_label,'.csv')))) for i in a.R[indrs]]
-        if mode_comp=='t' or mode_comp=='dt' or mode_comp=='tot':
-            tabt = [Table.read(os.path.join(a.T['poptab'],
-                      ''.join(('SSP_R',str(i),'_t_',mode_label,'.csv')))) for i in a.R[indrs]]
-        if mode_comp=='sh' or mode_comp=='tot':
-            tabsh = [Table.read(os.path.join(a.T['poptab'],
-                      ''.join(('SSP_R',str(i),'_sh_',mode_label,'.csv'))))  for i in a.R[indrs]]        
+        regions = zip(a.R[indrs], volume)
 
-    sum_Nz, mag = [], [[], [], []]
-    kwargs_calc = reduce_kwargs(kwargs,['mode_iso','mode_pop'])
-    
-    if p.run_mode==0:
-        if mode_comp=='d' or mode_comp=='dt' or mode_comp=='tot':
-            sum_Nz.extend(pops_in_volume('d',p.Rsun,volume,p,a,tab=tabd,**kwargs_calc)['Nz'])
-            mag = _extend_mag_(mag,tabd,bands)
-        if mode_comp=='t' or mode_comp=='dt' or mode_comp=='tot':
-            sum_Nz.extend(pops_in_volume('t',p.Rsun,volume,p,a,tab=tabt,**kwargs_calc)['Nz'])
-            mag = _extend_mag_(mag,tabt,bands)
-        if mode_comp=='sh' or mode_comp=='tot':
-            sum_Nz.extend(pops_in_volume('sh',p.Rsun,volume,p,a,tab=tabsh,**kwargs_calc)['Nz'])
-            mag = _extend_mag_(mag,tabsh,bands)
-    else:
-        for i in range(len(indrs)):
-            if mode_comp=='d' or mode_comp=='dt' or mode_comp=='tot':
-                sum_Nz.extend(pops_in_volume('d',a.R[indrs[i]],volume[i],p,a,
-                                             tab=tabd[i],**kwargs_calc)['Nz'])
-                mag = _extend_mag_(mag,tabd[i],bands)
-            if mode_comp=='t' or mode_comp=='dt' or mode_comp=='tot':
-                sum_Nz.extend(pops_in_volume('t',a.R[indrs[i]],volume[i],p,a,
-                                             tab=tabt[i],**kwargs_calc)['Nz'])
-                mag = _extend_mag_(mag,tabt[i],bands)
-            if mode_comp=='sh' or mode_comp=='tot':
-                sum_Nz.extend(pops_in_volume('sh',a.R[indrs[i]],volume[i],p,a,
-                                             tab=tabsh[i],**kwargs_calc)['Nz'])
-                mag = _extend_mag_(mag,tabsh[i],bands)
-    sum_Nz = np.array(sum_Nz)
-    
-    dx, dy = mag_step
-    xlen = int(round(abs((mag_range[0][0]-mag_range[0][1])/mag_step[0]),0)) 
-    ylen = int(round(abs((mag_range[1][0]-mag_range[1][1])/mag_step[1]),0))
-    
-    hess = np.zeros((xlen,ylen))
-    hess = histogram2d(np.subtract(mag[1],mag[2]),mag[0],
-                                weights=sum_Nz,bins=[xlen,ylen],range=mag_range)               
+    components = {'d': ('d',), 't': ('t',), 'sh': ('sh',),
+                  'dt': ('d', 't'), 'tot': ('d', 't', 'sh')}[mode_comp]
+    # tab_reader takes a model dictionary, or uses Padova when omitted.
+    iso = kwargs.get('mode_iso', {'main': 'Padova'})
+    if isinstance(iso, str):
+        iso = {'main': iso}
+    binary_type = kwargs.get('binary_type')
+    if (isinstance(binary_type, str) and {'MS', 'RG', 'Other'}.intersection(binary_type.split('+'))
+            and iso.get('main') not in (None, 'Padova')):
+        raise ValueError('Ordinary-star classification requires the Padova main-star phase convention')
+    bins = [int(round(abs(high - low) / step))
+            for (low, high), step in zip(mag_range, mag_step)]
+    hess = np.zeros(bins)
+    for radius, region_volume in regions:
+        for component in components:
+            table = tab_reader(kwargs.get('mode_pop', 'ssp'), p, a.T, mode=component,
+                               tab=True, R=radius, mode_iso=iso)
+            projected = pops_in_volume(component, radius, region_volume, p, a, tab=table)
+            for mags, counts in cmd_sources(projected, bands, projected['Nz'],
+                                            kwargs.get('binary_fraction', 0.0), binary_type):
+                hess += histogram2d(mags[1] - mags[2], mags[0], weights=counts,
+                                    bins=bins, range=mag_range)
     if 'smooth' in kwargs:
         hess = convolve2d_gauss(hess,kwargs['smooth'],mag_range)
         

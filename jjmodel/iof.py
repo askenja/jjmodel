@@ -1675,7 +1675,7 @@ class TabSaver():
         :param mode_geom: Modeled geometry. Can be ``'local_sphere'``, ``'local_cylinder'``, or ``'rphiz_box'``. 
         :type mode_geom: str
         :param bands: List of names of photometric columns. 
-            Three column names must be given, e.g. ``['B','V','V']`` for (*B-V*) versus :math:`M_\mathrm{V}`. 
+            Three column names must be given, e.g. ``['V','B','V']`` for (*B-V*) versus :math:`M_\mathrm{V}`.
         :type bands: list[str]
         :param mag_range: Minimal and maximal magnitude along the x- and y-axis of the Hess 
             diagram, [[*x_min,x_max*],[*y_min,y_max*]]. 
@@ -1690,6 +1690,13 @@ class TabSaver():
                             str(mag_range[0][0]),':',str(mag_range[0][1]),',',str(mag_step[0]),';',
                             str(mag_range[1][0]),':',str(mag_range[1][1]),',',str(mag_step[1]),']'))                                                 
         label = self.lb[mode]    
+        fraction = float(self.kwargs.get('binary_fraction', 0))
+        if fraction:
+            savepath += '_fbin' + str(fraction)
+            label += ', coeval unresolved binary system fraction ' + str(fraction)
+        if self.kwargs.get('binary_type'):
+            savepath += '_' + self.kwargs['binary_type']
+            label += ', ' + self.kwargs['binary_type']
         if 'vln' in self.kwargs:
             label += '\n' + self.kwargs['vln']  
         else:
@@ -1705,7 +1712,7 @@ class TabSaver():
         else:
             np.savetxt(os.path.join(self.a.T[''.join(('hess',self.dir))],''.join((savepath,self.fmt))),
                    profiles.T,header=''.join((r'N / [',str(mag_step[0]),' mag x ',str(mag_step[1]),
-                                              ' mag] in (',bands[0],' - ',bands[1],', ', bands[2],
+                                              ' mag] in (',bands[1],' - ',bands[2],', ', bands[0],
                                               ') for ',label)))                                             
                                    
                           
