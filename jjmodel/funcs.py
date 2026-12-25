@@ -1898,7 +1898,7 @@ class IMF():
         return dndm_probability_m12
     """
     
-    def _number_stars_(self,mass1,mass2):
+    def _number_stars_old_(self,mass1,mass2):
         
         if mass1 < self.mlow:
             mass1 = self.mlow
@@ -1916,7 +1916,40 @@ class IMF():
         #cut = np.where(np.logical_and(self.m_lin>=mass1,self.m_lin<mass2))
         number = np.sum(self.Nmdm[m1_ind:m2_ind])*weight
         return(number)
-    
+
+
+    def _number_stars_(self, mass1, mass2):
+
+        # Clip the requested interval to the IMF limits
+        mass1 = max(mass1, self.mlow)
+        mass2 = min(mass2, self.mup)
+
+        if mass2 <= mass1:
+            return 0.0
+
+        # Construct mass-bin edges
+        edges = np.empty(len(self.m_lin) + 1)
+
+        edges[0] = self.mlow
+        edges[-1] = self.mup
+        edges[1:-1] = 0.5 * (self.m_lin[:-1] + self.m_lin[1:])
+
+        # Width of each mass bin
+        widths = np.diff(edges)
+
+        # Overlap between each IMF bin and the requested interval
+        overlap = np.maximum(
+            0.0,
+            np.minimum(edges[1:], mass2) -
+            np.maximum(edges[:-1], mass1)
+        )
+
+        # Fraction of each bin included in the requested interval
+        fraction = overlap / widths
+
+        # Sum the corresponding IMF weights
+        return np.sum(self.Nmdm * fraction)
+
     
     def number_stars(self,mass1,mass2):
         r"""

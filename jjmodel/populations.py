@@ -109,6 +109,63 @@ def _fast_imf_weights(imf, mass_edges):
     return weights * interval_weight
 
 
+def _fast_imf_weights_(imf, mass_edges):
+    """
+    Calculates IMF bin weights using vectorised integration of the
+    precomputed IMF arrays.
+
+    This reproduces the overlap-based implementation of number_stars()
+    without a Python loop over the requested mass intervals.
+    """
+
+    imf_obj = getattr(imf, "__self__", None)
+
+    required = ("mlow", "mup", "m_lin", "Nmdm")
+    if imf_obj is None or not all(
+        hasattr(imf_obj, attr) for attr in required
+    ):
+        return None
+
+    mass_grid = np.asarray(imf_obj.m_lin, dtype=float)
+    weights = np.asarray(imf_obj.Nmdm, dtype=float)
+
+    # Construct IMF bin edges, exactly as in the stable implementation
+    imf_edges = np.empty(len(mass_grid) + 1)
+    imf_edges[0] = imf_obj.mlow
+    imf_edges[-1] = imf_obj.mup
+    imf_edges[1:-1] = 0.5 * (
+        mass_grid[:-1] + mass_grid[1:]
+    )
+
+    bin_widths = np.diff(imf_edges)
+
+    # Weight density within each IMF bin
+    density = weights / bin_widths
+
+    # Cumulative IMF weights
+    cumulative = np.concatenate(([0.0], np.cumsum(weights)))
+
+    def cumulative_weight(m):
+        """Integrated IMF weight from mlow to mass m."""
+
+        m = np.clip(m, imf_obj.mlow, imf_obj.mup)
+
+        k = np.searchsorted(imf_edges, m, side="right") - 1
+        k = np.clip(k, 0, len(weights) - 1)
+
+        return (
+            cumulative[k]
+            + density[k] * (m - imf_edges[k])
+        )
+
+    mass_edges = np.asarray(mass_edges, dtype=float)
+
+    mass1 = mass_edges[:-1]
+    mass2 = mass_edges[1:]
+
+    return cumulative_weight(mass2) - cumulative_weight(mass1)
+
+
 def apply_IMF(imf,iso_masses,mass):   
     r"""
     Applies IMF to the isochrone mass column.
@@ -131,15 +188,18 @@ def apply_IMF(imf,iso_masses,mass):
     m_centers = np.zeros((lenm+1))
     m_centers[0], m_centers[-1] = iso_masses[0], iso_masses[-1]
     m_centers[1:-1] = [np.mean([iso_masses[i],iso_masses[i+1]]) for i in np.arange(lenm-1)]
-    
-    fast_weights = _fast_imf_weights(imf, m_centers)
+
+    bin_edges = [m_centers[:-1], m_centers[1:]]
+
+    fast_weights = _fast_imf_weights_(imf, m_centers)
     if fast_weights is not None:
-        return fast_weights * mass
+        return fast_weights * mass, fast_weights, bin_edges
     
-    return np.array([
-        imf(m_centers[k], m_centers[k + 1]) * mass
-        for k in np.arange(lenm)
-    ])
+    imf_weights = np.array([imf(m_centers[k], m_centers[k + 1])
+                     for k in np.arange(lenm)])
+
+    return imf_weights * mass, imf_weights, bin_edges
+        
 
 
 def _imf_to_feh_age_pop_(
@@ -175,8 +235,13 @@ def _imf_to_feh_age_pop_(
                 iso_age = StellarAssemblies.read_hdf5_isochrone(f1, age_name, phot,**kwargs)
                     
                 # Add number density column (apply IMF)
-                iso_age['N'] = apply_IMF(imf,iso_age['Mini'],mass)
-
+                N, imf_weights, bins = apply_IMF(imf,iso_age['Mini'],mass)
+                iso_age['N'] = N 
+                iso_age['Mini_low'] = bins[0]
+                iso_age['Mini_up'] = bins[1]
+                iso_age['IMF_weights'] = imf_weights
+                iso_age['mass_norm'] = np.full(len(iso_age['N']),mass)
+            
                 n_pops = len(iso_age['Mini'])
                 # Add placeholder phase column for basti
                 if mode[mode_key]=='BaSTI':
@@ -194,8 +259,20 @@ def _imf_to_feh_age_pop_(
                                     f1, age_name, phot,model='DB',**kwargs)
 
                 # Add number density column (apply IMF)
-                iso_age_da['N'] = apply_IMF(imf,iso_age_da['Mini'],mass*f_da)
-                iso_age_db['N'] = apply_IMF(imf,iso_age_db['Mini'],mass*(1-f_da))
+                # DA
+                N, imf_weights, bins = apply_IMF(imf,iso_age_da['Mini'],mass*f_da)
+                iso_age_da['N'] = N 
+                iso_age_da['Mini_low'] = bins[0]
+                iso_age_da['Mini_up'] = bins[1]
+                iso_age_da['IMF_weights'] = imf_weights
+                iso_age_da['mass_norm'] = np.full(len(iso_age_da['N']),mass*f_da)
+                # DB
+                N, imf_weights, bins = apply_IMF(imf,iso_age_db['Mini'],mass*(1-f_da))
+                iso_age_db['N'] = N
+                iso_age_db['Mini_low'] = bins[0]
+                iso_age_db['Mini_up'] = bins[1]
+                iso_age_db['IMF_weights'] = imf_weights
+                iso_age_db['mass_norm'] = np.full(len(iso_age_db['N']),mass*(1-f_da))
 
                 # Add phase 
                 iso_age_da['phase'] = np.full(len(iso_age_da['N']),10)
@@ -481,6 +558,7 @@ class StellarAssemblies:
                 
             # Save the table        
             mode_label = '-'.join(self.mode.values())
+            out_tab["age"] = np.round(out_tab["age"],4)
             out_tab.write(os.path.join(self.a.T['poptab'],''.join(('SSP_R',
                                     str(R),'_',label,'_',mode_label,'.csv'))),overwrite=True) 
             pop_tabs[label] = out_tab

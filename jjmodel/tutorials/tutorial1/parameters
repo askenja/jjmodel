@@ -17,7 +17,7 @@
 # Run settings
 # ===================================================================================================
 run_mode	0			0 = only locally at Rsun, 1 = range of distances 
-out_dir		'test1'			Name of the output directory 
+out_dir		'test2'			Name of the output directory 
 out_mode	0			Saving mode: 1 = overwrite existing files, 0 = clean first
 nprocess	16			Number of CPU cores to be used
 
